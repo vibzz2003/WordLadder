@@ -56,6 +56,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(400).end('Bad request');
     return;
   }
+  if (urlPath === '/health') return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
   const file = resolveStatic(urlPath);
   if (!file) return void res.writeHead(404).end('Not found');
   fs.readFile(file, (err, data) => {
