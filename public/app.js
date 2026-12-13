@@ -296,7 +296,7 @@ function mountGame() {
   S.screen = 'game';
   const multi = S.g.kind === 'multi';
   app.innerHTML = `
-    <div class="layout ${multi ? 'multi' : ''}">
+    <div class="layout multi">
       <div class="stack">
         <div class="card stack">
           <div class="hud"><div class="row" id="hudL"></div><div class="row" id="hudR"></div></div>
@@ -312,9 +312,13 @@ function mountGame() {
           <div id="watching" class="msg" hidden>👀 You're spectating. Watch the race below!</div>
         </div>
       </div>
-      ${multi ? `<div class="stack"><div class="card"><h3>Players</h3><div class="plist" id="plist"></div></div><div class="card"><h3>Chat</h3><div id="chatSlot"></div></div></div>` : ''}
+      <div class="stack">
+        <div class="card meaning" id="meaning" aria-live="polite"></div>
+        ${multi ? `<div class="card"><h3>Players</h3><div class="plist" id="plist"></div></div><div class="card"><h3>Chat</h3><div id="chatSlot"></div></div>` : ''}
+      </div>
     </div>
     <div id="overlayRoot"></div>`;
+  showMeaning(S.g.defWord);
   if (multi) mountChat();
 }
 
@@ -385,8 +389,13 @@ function finishSolo(won, reason) {
   const par = g.puzzle.steps;
   g.over = {
     title: won ? (g.steps <= par ? 'Perfect ladder! 🌟' : 'Solved! 🎉') : reason || 'Out of luck',
-    detail: won ? `${g.steps} step${g.steps === 1 ? '' : 's'} (shortest possible: ${par}) in ${fmtElapsed(g.endedAt - g.startedAt)}` : `The shortest ladder was ${par} steps:`,
-    path: won ? g.path : shortestPath(S.graph, g.puzzle.start, g.puzzle.target),
+    detail: won ? `${g.steps} step${g.steps === 1 ? '' : 's'} in ${fmtElapsed(g.endedAt - g.startedAt)}` : `You used ${g.steps} step${g.steps === 1 ? '' : 's'}.`,
+    sections: [
+      ...(won ? [{ label: `Your ladder (${g.steps} steps)`, path: g.path }] : []),
+      won && g.steps <= par
+        ? null
+        : { label: `It could have been done in ${par} steps:`, path: shortestPath(S.graph, g.puzzle.start, g.puzzle.target), best: true },
+    ].filter(Boolean),
     buttons: `<button class="btn primary" data-act="again">${g.daily ? 'Retry' : 'Play again'}</button><button class="btn" data-act="solo">Change mode</button><button class="btn" data-act="home">Home</button>`,
   };
   updateGame();
@@ -450,6 +459,8 @@ function submitMove(word, pos) {
   g.sel = null;
   g.hint = null;
   g.flip = [pos];
+  g.defWord = word;
+  showMeaning(word);
   sfx('move');
   setMsg('', '');
   if (word === g.puzzle.target) finishSolo(true);
@@ -489,6 +500,35 @@ function doHint() {
   updateGame();
 }
 
+const defCache = new Map();
+let defToken = 0;
+async function showMeaning(word) {
+  const box = $('#meaning');
+  if (!box) return;
+  const token = ++defToken;
+  if (!word) {
+    box.innerHTML = '<h3>Word meaning</h3><p class="muted">Make a move and the meaning of your new word shows up here. You can also tap any word in the ladder.</p>';
+    return;
+  }
+  const head = `<h3>Word meaning</h3><div class="mword">${esc(word)}</div>`;
+  let data = defCache.get(word);
+  if (!data) {
+    box.innerHTML = head + '<p class="muted">Looking it up…</p>';
+    try {
+      data = await fetch('/api/define?word=' + encodeURIComponent(word)).then((r) => r.json());
+      defCache.set(word, data);
+    } catch {
+      data = { entries: [] };
+    }
+  }
+  if (token !== defToken || !$('#meaning')) return;
+  $('#meaning').innerHTML =
+    head +
+    (data.entries.length
+      ? data.entries.map((e) => `<div class="def"><i>${esc(e.pos)}</i> ${esc(e.def.length > 220 ? e.def.slice(0, 217) + '…' : e.def)}${e.example ? `<div class="ex">“${esc(e.example.length > 140 ? e.example.slice(0, 137) + '…' : e.example)}”</div>` : ''}</div>`).join('')
+      : '<p class="muted">No definition found for this word.</p>');
+}
+
 function updateGame() {
   const g = S.g;
   if (!g || S.screen !== 'game') return;
@@ -508,7 +548,7 @@ function updateGame() {
   ladder.innerHTML = g.path
     .map((w, i) => {
       const prev = g.path[i - 1];
-      return `<div class="rung"><span class="n">${i}</span>${[...w].map((c, k) => `<span class="t ${prev && prev[k] !== c ? 'changed' : ''} ${i === 0 ? 'start' : ''}">${esc(c)}</span>`).join('')}</div>`;
+      return `<div class="rung" data-act="define" data-w="${esc(w)}" title="Show meaning"><span class="n">${i}</span>${[...w].map((c, k) => `<span class="t ${prev && prev[k] !== c ? 'changed' : ''} ${i === 0 ? 'start' : ''}">${esc(c)}</span>`).join('')}</div>`;
     })
     .join('');
   ladder.scrollTop = ladder.scrollHeight;
@@ -551,7 +591,9 @@ function renderOverlay() {
     g.sounded = true;
     sfx(o.sound || (g.status === 'won' ? 'win' : 'lose'));
   }
-  const pathHtml = o.path ? `<div class="path">${o.path.map((w) => `<span>${esc(w)}</span>`).join('')}</div>` : '';
+  const pathHtml = (o.sections || [])
+    .map((sec) => `<div class="muted">${esc(sec.label)}</div><div class="path ${sec.best ? 'best' : ''}">${sec.path.map((w) => `<span>${esc(w)}</span>`).join('')}</div>`)
+    .join('');
   const board = o.board ? `<div class="scoreboard">${o.board.map((b) => `<div><span>${esc(b.name)}${b.win ? ' 👑' : ''}</span><b>${b.score}</b></div>`).join('')}</div>` : '';
   root.innerHTML = `<div class="overlay"><div class="card stack" role="dialog" aria-label="Result">
     <h2>${esc(o.title)}</h2><div class="muted">${esc(o.detail || '')}</div>${pathHtml}${board}
@@ -593,6 +635,8 @@ function onState(room) {
     if (path.length > (g.path?.length || 0)) {
       sfx('move');
       setMsg('', '');
+      g.defWord = path[path.length - 1];
+      if (S.screen === 'game' && prevKey === key) showMeaning(g.defWord);
     }
   }
   g.path = path;
@@ -635,8 +679,8 @@ function multiOverlay(room, mine) {
   buttons += '<button class="btn" data-act="leave">Leave</button>';
   return {
     title: (final ? 'Final results — ' : '') + title,
-    detail: final ? 'Thanks for playing!' : `Round ${room.round} of ${room.settings.rounds}. One possible ladder:`,
-    path: r.solution,
+    detail: final ? 'Thanks for playing!' : `Round ${room.round} of ${room.settings.rounds}.`,
+    sections: [{ label: `It could have been done in ${r.solution.length - 1} steps:`, path: r.solution, best: true }],
     board,
     buttons,
     sound,
@@ -699,6 +743,9 @@ document.addEventListener('click', async (e) => {
     }
     case 'key':
       return pressLetter(b.dataset.k);
+    case 'define':
+      S.g.defWord = b.dataset.w;
+      return showMeaning(b.dataset.w);
     case 'undo':
       return doUndo();
     case 'hint':

@@ -141,3 +141,11 @@ label.field { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: #000c; padding: 10px 16px; border-radius: 10px; opacity: 0; pointer-events: none; transition: .25s; z-index: 20; max-width: 90vw; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+.meaning h3 { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+.meaning .mword { font-size: 28px; font-weight: 800; text-transform: capitalize; margin-bottom: 6px; }
+.meaning .def { margin: 8px 0; }
+.meaning .def i { color: var(--accent-2); margin-right: 6px; }
+.meaning .ex { color: var(--muted); font-size: 14px; margin-top: 2px; }
+.ladder .rung { cursor: pointer; }
+.overlay .path.best span { background: #1f6f4d; }

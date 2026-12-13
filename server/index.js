@@ -57,6 +57,11 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (urlPath === '/health') return void res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+  if (urlPath === '/api/define') {
+    const word = (new URL(req.url, 'http://x').searchParams.get('word') || '').toLowerCase();
+    define(word).then((body) => res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' }).end(JSON.stringify(body)));
+    return;
+  }
   const file = resolveStatic(urlPath);
   if (!file) return void res.writeHead(404).end('Not found');
   fs.readFile(file, (err, data) => {
@@ -68,6 +73,66 @@ const server = http.createServer((req, res) => {
     res.end(data);
   });
 });
+
+// ---------- word meanings ----------
+// Looks words up in free online dictionaries (only the word is sent) and caches the results.
+// dictionaryapi.dev first, Wiktionary as a fallback for words it lacks. Needs outbound internet.
+const defCache = new Map();
+const UA = { 'User-Agent': 'WordLadderGame/1.0' };
+const stripTags = (h) => String(h).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+
+async function fromDictionaryApi(word) {
+  const r = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(5000), headers: UA });
+  if (r.status === 404) return { ok: true, entries: [] };
+  if (!r.ok) return { ok: false, entries: [] };
+  const entries = [];
+  for (const e of await r.json()) {
+    for (const m of e.meanings || []) {
+      const d = m.definitions?.[0];
+      if (d?.definition && entries.length < 4 && !entries.some((x) => x.pos === m.partOfSpeech)) {
+        entries.push({ pos: m.partOfSpeech.toLowerCase(), def: d.definition, example: d.example || null });
+      }
+    }
+  }
+  return { ok: true, entries };
+}
+
+async function fromWiktionary(word) {
+  const r = await fetch(`https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`, { signal: AbortSignal.timeout(5000), headers: UA });
+  if (r.status === 404) return { ok: true, entries: [] };
+  if (!r.ok) return { ok: false, entries: [] };
+  const data = await r.json();
+  const entries = [];
+  for (const m of data.en || []) {
+    const d = m.definitions?.find((x) => stripTags(x.definition));
+    if (d && entries.length < 4 && !entries.some((x) => x.pos === m.partOfSpeech.toLowerCase())) {
+      entries.push({ pos: m.partOfSpeech.toLowerCase(), def: stripTags(d.definition), example: d.examples?.[0] ? stripTags(d.examples[0]) : null });
+    }
+  }
+  return { ok: true, entries };
+}
+
+async function define(word) {
+  const empty = { word, entries: [] };
+  if (!graph.set.has(word)) return empty;
+  if (defCache.has(word)) return defCache.get(word);
+  let reliable = true;
+  for (const lookup of [fromDictionaryApi, fromWiktionary]) {
+    try {
+      const res = await lookup(word);
+      if (res.entries.length) {
+        const out = { word, entries: res.entries };
+        defCache.set(word, out);
+        return out;
+      }
+      reliable = reliable && res.ok;
+    } catch {
+      reliable = false;
+    }
+  }
+  if (reliable) defCache.set(word, empty);
+  return empty;
+}
 
 // ---------- rooms ----------
 const rooms = new Map();
